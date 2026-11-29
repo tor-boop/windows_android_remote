@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Testipenkki</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Kirjautuminen -->
+  <section id="view-login" class="view" hidden>
+    <form id="login-form" class="card login">
+      <h1>Testipenkki</h1>
+      <p class="muted">Kirjaudu sisään jatkaaksesi.</p>
+      <label>Sähköposti <input id="login-email" type="email" autocomplete="username" required></label>
+      <label>Salasana <input id="login-password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Kirjaudu</button>
+      <p id="login-error" class="error" hidden></p>
+    </form>
+  </section>
+
+  <!-- Projektilista -->
+  <section id="view-home" class="view" hidden>
+    <header class="bar">
+      <h1>Testipenkki</h1>
+      <button id="btn-logout" class="ghost">Kirjaudu ulos</button>
+    </header>
+
+    <form id="quick-form" class="card row">
+      <input id="quick-url" type="url" placeholder="https://… pikatesti" required>
+      <button class="primary">Avaa</button>
+    </form>
+
+    <div class="row between">
+      <h2>Projektit</h2>
+      <button id="btn-new" class="primary">+ Uusi</button>
+    </div>
+    <ul id="project-list" class="list"></ul>
+    <p id="empty" class="muted" hidden>Ei vielä projekteja.</p>
+  </section>
+
+  <!-- Testinäkymä -->
+  <section id="view-viewer" class="view viewer" hidden>
+    <header class="bar tools">
+      <button id="v-back" title="Takaisin">←</button>
+      <select id="v-device" title="Laite"></select>
+      <button id="v-rotate" title="Käännä">⟳</button>
+      <button id="v-reload" title="Lataa uudelleen">↻</button>
+      <button id="v-console" title="Konsoli">⌨</button>
+      <button id="v-fs" title="Koko näyttö">⛶</button>
+      <button id="v-open" title="Avaa välilehdessä">↗</button>
+    </header>
+    <div id="v-stage" class="stage">
+      <div id="v-frame-wrap" class="frame-wrap fit">
+        <iframe id="v-frame" title="Testattava kohde"
+          allow="fullscreen; autoplay; clipboard-write; gamepad; accelerometer; gyroscope; camera; microphone; geolocation"
+          ></iframe>
+      </div>
+      <div id="v-hud" class="hud"></div>
+    </div>
+    <pre id="v-log" class="log" hidden></pre>
+  </section>
+
+  <!-- Uusi projekti -->
+  <dialog id="dlg-new">
+    <form id="new-form" method="dialog" class="card">
+      <h2>Uusi projekti</h2>
+      <label>Nimi <input id="n-name" required maxlength="80"></label>
+      <div class="seg">
+        <label><input type="radio" name="kind" value="url" checked> URL-osoite</label>
+        <label><input type="radio" name="kind" value="files"> Omat tiedostot</label>
+      </div>
+      <label data-kind="url">Osoite <input id="n-url" type="url" placeholder="https://"></label>
+      <div data-kind="files" hidden>
+        <label>Tiedostot (.html, kuvat, js… tai .zip)
+          <input id="n-files" type="file" multiple></label>
+        <label>Aloitustiedosto <input id="n-entry" value="index.html"></label>
+      </div>
+      <label>Muistiinpanot <textarea id="n-notes" rows="2"></textarea></label>
+      <p id="n-status" class="muted"></p>
+      <div class="row end">
+        <button value="cancel" formnovalidate class="ghost">Peruuta</button>
+        <button id="n-save" value="save" class="primary">Tallenna</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="config.js"></script>
+  <script src="vendor/jszip.min.js" defer></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
