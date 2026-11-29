@@ -36,7 +36,7 @@ async function boot() {
   if ("serviceWorker" in navigator) {
     await navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
   }
-  if (cfg.SUPABASE_URL.includes("YOUR-PROJECT")) {
+  if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.includes("YOUR-PROJECT")) {
     show("view-login");
     showLoginError("config.js puuttuu: aseta SUPABASE_URL ja SUPABASE_KEY.");
     return;
