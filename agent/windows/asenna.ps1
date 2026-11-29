@@ -150,15 +150,64 @@ Write-Host ''
 Write-Host 'Käynnistetään LibreHardwareMonitor taustalle...'
 Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
+
+# Ladatut tiedostot voivat olla "Internetistä"-merkittyjä -> näkymätön varoitus estäisi käynnistyksen
+Get-ChildItem (Split-Path $LhmPolku) -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+
+# Kirjoitetaan web-palvelinasetus suoraan LHM:n asetustiedostoon (LHM tallentaa sen itse vain siististi suljettaessa)
+$lhmCfg = [IO.Path]::ChangeExtension($LhmPolku, '.config')
+$lhmPortti = $null
+try {
+  [xml]$x = if (Test-Path $lhmCfg) { Get-Content -Raw $lhmCfg } else { '<?xml version="1.0" encoding="utf-8"?><configuration><appSettings /></configuration>' }
+  $as = $x.SelectSingleNode('/configuration/appSettings')
+  if (-not $as) { $as = $x.DocumentElement.AppendChild($x.CreateElement('appSettings')) }
+  $set = @{ runWebServerMenuItem = 'true'; startMinMenuItem = 'true'; minTrayMenuItem = 'true' }
+  $port = $as.SelectSingleNode("add[@key='listenerPort']")
+  if (-not $port) { $set['listenerPort'] = '8085' } elseif ($port.value -ne '8085') { Write-Host "Huom: LHM:n portti on $($port.value), käytetään sitä."; $lhmPortti = $port.value }
+  foreach ($k in $set.Keys) {
+    $n = $as.SelectSingleNode("add[@key='$k']")
+    if (-not $n) { $n = $as.AppendChild($x.CreateElement('add')); $n.SetAttribute('key', $k) }
+    $n.SetAttribute('value', $set[$k])
+  }
+  $x.Save($lhmCfg)
+  Write-Host 'LHM-asetus: Remote Web Server = päällä'
+} catch { Write-Host "LHM:n asetustiedostoa ei voitu muokata: $($_.Exception.Message)" -ForegroundColor Yellow }
+
+$lhmUrl = 'http://localhost:' + $(if ($lhmPortti) { $lhmPortti } else { '8085' }) + '/data.json'
+if ($lhmPortti) { (Get-Content -Raw $cfgPath | ConvertFrom-Json) | ForEach-Object { $_.lhmUrl = $lhmUrl; $_ } | ConvertTo-Json | Set-Content $cfgPath -Encoding UTF8 }
+
+function Wait-Lhm([int]$sec) {
+  for ($i = 0; $i -lt $sec; $i++) {
+    Start-Sleep -Seconds 1
+    try { Invoke-RestMethod $lhmUrl -TimeoutSec 2 | Out-Null; return $true } catch {}
+    if ($i % 10 -eq 9) { Write-Host "  odotetaan... ($($i + 1) s)" }
+  }
+  return $false
+}
+
 Start-ScheduledTask -TaskName $taskLhm
-$ok = $false
-for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
-  Start-Sleep -Seconds 1
-  try { Invoke-RestMethod 'http://localhost:8085/data.json' -TimeoutSec 2 | Out-Null; $ok = $true } catch {}
+$ok = Wait-Lhm 90
+if (-not $ok) {
+  Write-Host ''
+  Write-Host 'Järjestelmätila (SYSTEM) ei käynnistänyt web-palvelinta. Vianmääritys:' -ForegroundColor Yellow
+  $info = Get-ScheduledTaskInfo -TaskName $taskLhm
+  Write-Host ("  Tehtävän tulos: 0x{0:X}  Prosessi käynnissä: {1}  Portti kuuntelee: {2}" -f $info.LastTaskResult,
+    [bool](Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue),
+    [bool](Get-NetTCPConnection -LocalPort ([int]($lhmUrl -replace '.*:(\d+)/.*', '$1')) -State Listen -ErrorAction SilentlyContinue))
+  Write-Host 'Kokeillaan varatapaa: LHM käynnistyy kirjautuessasi korotetuin oikeuksin (ei UAC-kyselyä).'
+  Stop-ScheduledTask -TaskName $taskLhm -ErrorAction SilentlyContinue
+  Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
+  $userPrincipal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+  Register-ScheduledTask -TaskName $taskLhm -Action $lhmAction -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME") `
+    -Principal $userPrincipal -Settings $settings -Description 'Testipenkki: anturien luku (web-palvelin)' -Force | Out-Null
+  Start-ScheduledTask -TaskName $taskLhm
+  $ok = Wait-Lhm 90
+  if ($ok) { Write-Host 'Varatapa toimii. Huom: lukemat kulkevat, kun olet kirjautuneena koneelle.' -ForegroundColor Yellow }
 }
 if (-not $ok) {
   Write-Host 'LibreHardwareMonitorin web-palvelin ei vastaa.' -ForegroundColor Red
-  Write-Host 'Avaa LibreHardwareMonitor kerran itse, valitse Options > Remote Web Server > Run, sulje se ja aja asennus uudelleen.'
+  Write-Host "Kokeile: avaa $LhmPolku järjestelmänvalvojana ja tarkista, että Options > Remote Web Server > Run on valittuna."
+  Write-Host "Avaa sitten selaimessa $lhmUrl - jos sivu aukeaa, lähetä tämä tuloste Claudelle."
   exit 1
 }
 
