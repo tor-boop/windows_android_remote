@@ -35,20 +35,38 @@ function Remove-Install {
   }
 }
 
-# Palauttaa asennuskansion käyttöoikeudet (aiemman asennuksen lukitus) ennen muutoksia
-function Unlock-InstallDir([string]$dir) {
-  if (-not (Test-Path $dir)) { return }
+# Siirtää vanhan asennuskansion sivuun ja poistaa sen, jos mahdollista. Vanhoja tiedostoja ei muokata:
+# kansion uudelleennimeäminen onnistuu yläkansion oikeuksilla, vaikka tiedostot olisivat lukossa.
+function Clear-OldInstall([string]$dir) {
   Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*lampotila-agentti.ps1*' -and $_.ProcessId -ne $PID } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  takeown /F $dir /R /A 2>&1 | Out-Null
-  icacls $dir /grant '*S-1-5-32-544:(OI)(CI)F' /T /C 2>&1 | Out-Null
-  Get-ChildItem $dir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+  Start-Sleep -Milliseconds 500
+  if (Test-Path $dir) {
+    $leaf = (Split-Path $dir -Leaf) + '.vanha-' + (Get-Date -Format 'yyyyMMddHHmmss')
+    try { Rename-Item -LiteralPath $dir -NewName $leaf -ErrorAction Stop }
+    catch {
+      takeown /F $dir /R /A 2>&1 | Out-Null
+      icacls $dir /grant '*S-1-5-32-544:(OI)(CI)F' /T /C 2>&1 | Out-Null
+      try { Rename-Item -LiteralPath $dir -NewName $leaf -ErrorAction Stop }
+      catch { throw "Vanhaa kansiota $dir ei voitu siirtää: $($_.Exception.Message). Käynnistä kone uudelleen ja aja asennus heti uudelleen." }
+    }
+  }
+  # Siivotaan aiemmin sivuun siirretyt kansiot (jos jokin jää, siitä ei ole haittaa)
+  Get-ChildItem (Split-Path $dir) -Directory -Filter ((Split-Path $dir -Leaf) + '.vanha-*') -ErrorAction SilentlyContinue | ForEach-Object {
+    $old = $_.FullName
+    try { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction Stop }
+    catch {
+      takeown /F $old /R /A 2>&1 | Out-Null
+      icacls $old /grant '*S-1-5-32-544:(OI)(CI)F' /T /C 2>&1 | Out-Null
+      Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
 }
 
 if ($Poista) {
   Remove-Install
-  Unlock-InstallDir $installDir
+  Clear-OldInstall $installDir
   Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
   Remove-Item (Split-Path $installDir) -Recurse -Force -ErrorAction SilentlyContinue
   Write-Host 'Agentti ja automaattikäynnistykset poistettu.' -ForegroundColor Green
@@ -93,12 +111,10 @@ if ($Laiteavain -notmatch '^tbk_[0-9a-f]{48}$') { Write-Host 'Avain näyttää v
 
 # --- Tiedostot ProgramDataan; asetukset vain SYSTEMin ja järjestelmänvalvojien luettavissa ---
 Remove-Install
-Unlock-InstallDir $installDir
+Clear-OldInstall $installDir
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-icacls $installDir /reset /T /C 2>&1 | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'lampotila-agentti.ps1') $installDir -Force
 $cfgPath = Join-Path $installDir 'agentti-asetukset.json'
-if (Test-Path $cfgPath) { Remove-Item $cfgPath -Force }
 [ordered]@{
   supabaseUrl = $url; supabaseKey = $key; deviceKey = $Laiteavain
   lhmUrl = 'http://localhost:8085/data.json'; intervalSeconds = 5
