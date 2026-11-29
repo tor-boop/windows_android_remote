@@ -35,8 +35,20 @@ function Remove-Install {
   }
 }
 
+# Palauttaa asennuskansion käyttöoikeudet (aiemman asennuksen lukitus) ennen muutoksia
+function Unlock-InstallDir([string]$dir) {
+  if (-not (Test-Path $dir)) { return }
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*lampotila-agentti.ps1*' -and $_.ProcessId -ne $PID } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  takeown /F $dir /R /A 2>&1 | Out-Null
+  icacls $dir /grant '*S-1-5-32-544:(OI)(CI)F' /T /C 2>&1 | Out-Null
+  Get-ChildItem $dir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+}
+
 if ($Poista) {
   Remove-Install
+  Unlock-InstallDir $installDir
   Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
   Remove-Item (Split-Path $installDir) -Recurse -Force -ErrorAction SilentlyContinue
   Write-Host 'Agentti ja automaattikäynnistykset poistettu.' -ForegroundColor Green
@@ -80,7 +92,10 @@ $Laiteavain = $Laiteavain.Trim()
 if ($Laiteavain -notmatch '^tbk_[0-9a-f]{48}$') { Write-Host 'Avain näyttää väärältä (pitää alkaa tbk_).' -ForegroundColor Red; exit 1 }
 
 # --- Tiedostot ProgramDataan; asetukset vain SYSTEMin ja järjestelmänvalvojien luettavissa ---
+Remove-Install
+Unlock-InstallDir $installDir
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+icacls $installDir /reset /T /C 2>&1 | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'lampotila-agentti.ps1') $installDir -Force
 $cfgPath = Join-Path $installDir 'agentti-asetukset.json'
 if (Test-Path $cfgPath) { Remove-Item $cfgPath -Force }
@@ -88,10 +103,11 @@ if (Test-Path $cfgPath) { Remove-Item $cfgPath -Force }
   supabaseUrl = $url; supabaseKey = $key; deviceKey = $Laiteavain
   lhmUrl = 'http://localhost:8085/data.json'; intervalSeconds = 5
 } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
-icacls $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T | Out-Null  # SYSTEM, Administrators
+# Kansio vain SYSTEMille ja järjestelmänvalvojille; tiedostot perivät oikeudet kansiolta
+icacls $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 2>&1 | Out-Null
+Get-ChildItem $installDir -File | ForEach-Object { icacls $_.FullName /reset 2>&1 | Out-Null }
 
 # --- Ajastetut tehtävät: käynnistys Windowsin mukana, SYSTEM, korkeimmat oikeudet ---
-Remove-Install
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
