@@ -50,18 +50,25 @@ LibreHardwareMonitor ─► agentti ─► tb_ingest (laiteavain) ─► reading
 ```
 
 **Asennus tietokoneelle (kerran):**
-1. Lataa [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases) ja pura se.
-2. Käynnistä `LibreHardwareMonitor.exe` **järjestelmänvalvojana** ja valitse *Options*-valikosta:
-   **Remote Web Server → Run**, **Run On Windows Startup** ja **Start Minimized**.
-3. Puhelimessa: Testipenkki → Lämpötilat → **+ Lisää tietokone** ja kopioi laiteavain.
-4. Tietokoneella PowerShell repon kansiossa `agent\windows`:
+1. Lataa [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases), pura se pysyvään
+   paikkaan (esim. `C:\LibreHardwareMonitor`), avaa se kerran ja valitse **Options → Remote Web Server → Run**. Sulje ohjelma.
+2. Puhelimessa: Testipenkki → Lämpötilat → **+ Lisää tietokone** ja kopioi laiteavain.
+3. Tietokoneella PowerShell repon kansiossa `agent\windows`:
    ```
    powershell -ExecutionPolicy Bypass -File .\asenna.ps1
    ```
-   Liitä laiteavain. Skripti testaa yhteyden ja asettaa agentin käynnistymään automaattisesti kirjautuessa.
+   Hyväksy järjestelmänvalvojan oikeudet (**ainoa kerta**) ja liitä laiteavain.
 
-Poisto: `powershell -ExecutionPolicy Bypass -File .\asenna.ps1 -Poista`. Virheloki: `agent\windows\agentti.log`.
-Laiteavain tallentuu vain tietokoneelle (`agentti-asetukset.json`, ei repoon), tietokantaan tallentuu vain sen tiiviste.
+Asennus rekisteröi LibreHardwareMonitorin ja agentin käynnistymään **Windowsin mukana SYSTEM-tilillä**:
+- ei UAC-kyselyitä eikä muita hyväksyntöjä asennuksen jälkeen
+- toimii heti käynnistyksestä, myös ennen sisäänkirjautumista (esim. Windows Updaten uudelleenkäynnistyksen jälkeen)
+- käynnistyy uudelleen minuutissa, jos kaatuu
+- lepotila voidaan estää verkkovirralla (asennus kysyy)
+
+Ohjelmat pyörivät näkymättöminä taustalla, eikä LibreHardwareMonitoria tarvitse eikä kannata avata itse
+(kaksi kopiota kilpailisi samasta portista). Tiedostot: `C:\ProgramData\Testipenkki\agentti`
+(laiteavain vain SYSTEMin ja järjestelmänvalvojien luettavissa, loki `agentti.log`).
+Poisto: `powershell -ExecutionPolicy Bypass -File .\asenna.ps1 -Poista`.
 Laitteen poisto sovelluksesta mitätöi avaimen heti.
 
 Raja-arvot (°C, varoitus / kriittinen): CPU 80/95, GPU 80/90, levyt 55/70 – muutettavissa `apps/lampotilat/lampotilat.js` (`LIMITS`).

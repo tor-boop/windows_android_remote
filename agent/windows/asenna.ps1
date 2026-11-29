@@ -1,23 +1,49 @@
 ﻿# Testipenkki – lämpötila-agentin asennus (Windows)
+#
+# Asentaa LibreHardwareMonitorin ja agentin käynnistymään Windowsin mukana SYSTEM-tilillä:
+#  - hyväksyntä (UAC) kysytään vain KERRAN asennuksessa, ei koskaan sen jälkeen
+#  - toimii heti käynnistyksen jälkeen, ilman sisäänkirjautumista
+#  - käynnistyy uudelleen itsestään, jos se kaatuu
+#
 # Käyttö PowerShellissä tässä kansiossa:
-#   powershell -ExecutionPolicy Bypass -File .\asenna.ps1           (asennus)
-#   powershell -ExecutionPolicy Bypass -File .\asenna.ps1 -Poista   (poisto)
-param([switch]$Poista)
+#   powershell -ExecutionPolicy Bypass -File .\asenna.ps1                 (asennus)
+#   powershell -ExecutionPolicy Bypass -File .\asenna.ps1 -Poista         (poisto)
+#   powershell -ExecutionPolicy Bypass -File .\asenna.ps1 -LhmPolku "C:\LHM\LibreHardwareMonitor.exe"
+param([switch]$Poista, [string]$LhmPolku = '', [string]$Laiteavain = '')
 $ErrorActionPreference = 'Stop'
-$taskName = 'Testipenkki lampotila-agentti'
-$agent = Join-Path $PSScriptRoot 'lampotila-agentti.ps1'
-$cfgPath = Join-Path $PSScriptRoot 'agentti-asetukset.json'
 
-if ($Poista) {
-  Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-  Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-  Write-Host 'Agentti poistettu käynnistyksestä.' -ForegroundColor Green
+# --- Järjestelmänvalvojan oikeudet (ainoa hyväksyntä) ---
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) {
+  Write-Host 'Pyydetään järjestelmänvalvojan oikeudet (kerran)...' -ForegroundColor Cyan
+  $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"")
+  if ($Poista) { $args2 += '-Poista' }
+  if ($LhmPolku) { $args2 += @('-LhmPolku', "`"$LhmPolku`"") }
+  Start-Process powershell.exe -Verb RunAs -ArgumentList $args2
   exit 0
 }
 
-Get-ChildItem $PSScriptRoot -Filter *.ps1 | Unblock-File
+$installDir = Join-Path $env:ProgramData 'Testipenkki\agentti'
+$taskAgent = 'Testipenkki lampotila-agentti'
+$taskLhm = 'Testipenkki LibreHardwareMonitor'
 
-# Supabase-osoite ja julkinen avain luetaan repon config.js:stä
+function Remove-Install {
+  foreach ($t in @($taskAgent, $taskLhm)) {
+    Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
+  }
+}
+
+if ($Poista) {
+  Remove-Install
+  Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
+  Remove-Item (Split-Path $installDir) -Recurse -Force -ErrorAction SilentlyContinue
+  Write-Host 'Agentti ja automaattikäynnistykset poistettu.' -ForegroundColor Green
+  exit 0
+}
+
+# --- Supabase-asetukset repon config.js:stä ---
 $configJs = Join-Path $PSScriptRoot '..\..\config.js'
 $url = ''; $key = ''
 if (Test-Path $configJs) {
@@ -28,40 +54,96 @@ if (Test-Path $configJs) {
 if (-not $url) { $url = Read-Host 'Supabase URL (https://xxxx.supabase.co)' }
 if (-not $key) { $key = Read-Host 'Supabase publishable key' }
 
-Write-Host ''
-Write-Host 'Liitä laiteavain (Testipenkki > Lämpötilat > + Lisää tietokone):' -ForegroundColor Cyan
-$deviceKey = (Read-Host 'Laiteavain').Trim()
-if ($deviceKey -notmatch '^tbk_[0-9a-f]{48}$') { Write-Host 'Avain näyttää väärältä (pitää alkaa tbk_).' -ForegroundColor Red; exit 1 }
+# --- LibreHardwareMonitorin sijainti ---
+if (-not $LhmPolku) {
+  $p = Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($p -and $p.Path) { $LhmPolku = $p.Path }
+}
+if (-not $LhmPolku) {
+  $cand = @("$env:ProgramFiles\LibreHardwareMonitor", "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Desktop", 'C:\LibreHardwareMonitor') |
+    Where-Object { Test-Path $_ } |
+    ForEach-Object { Get-ChildItem $_ -Recurse -Filter LibreHardwareMonitor.exe -ErrorAction SilentlyContinue -Depth 3 } |
+    Select-Object -First 1
+  if ($cand) { $LhmPolku = $cand.FullName }
+}
+if (-not $LhmPolku) { $LhmPolku = (Read-Host 'Polku tiedostoon LibreHardwareMonitor.exe').Trim('"', ' ') }
+if (-not (Test-Path $LhmPolku)) { Write-Host "Ei löydy: $LhmPolku" -ForegroundColor Red; exit 1 }
+Write-Host "LibreHardwareMonitor: $LhmPolku"
 
+# --- Laiteavain ---
+if (-not $Laiteavain) {
+  Write-Host ''
+  Write-Host 'Liitä laiteavain (Testipenkki > Lämpötilat > + Lisää tietokone):' -ForegroundColor Cyan
+  $Laiteavain = Read-Host 'Laiteavain'
+}
+$Laiteavain = $Laiteavain.Trim()
+if ($Laiteavain -notmatch '^tbk_[0-9a-f]{48}$') { Write-Host 'Avain näyttää väärältä (pitää alkaa tbk_).' -ForegroundColor Red; exit 1 }
+
+# --- Tiedostot ProgramDataan; asetukset vain SYSTEMin ja järjestelmänvalvojien luettavissa ---
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'lampotila-agentti.ps1') $installDir -Force
+$cfgPath = Join-Path $installDir 'agentti-asetukset.json'
+if (Test-Path $cfgPath) { Remove-Item $cfgPath -Force }
 [ordered]@{
-  supabaseUrl = $url; supabaseKey = $key; deviceKey = $deviceKey
+  supabaseUrl = $url; supabaseKey = $key; deviceKey = $Laiteavain
   lhmUrl = 'http://localhost:8085/data.json'; intervalSeconds = 5
 } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
-# Asetustiedosto vain nykyiselle käyttäjälle
-icacls $cfgPath /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(R,W)" | Out-Null
+icacls $installDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T | Out-Null  # SYSTEM, Administrators
 
+# --- Ajastetut tehtävät: käynnistys Windowsin mukana, SYSTEM, korkeimmat oikeudet ---
+Remove-Install
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+  -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+
+$lhmAction = New-ScheduledTaskAction -Execute $LhmPolku -WorkingDirectory (Split-Path $LhmPolku)
+Register-ScheduledTask -TaskName $taskLhm -Action $lhmAction -Trigger $trigger -Principal $principal -Settings $settings `
+  -Description 'Testipenkki: anturien luku (web-palvelin localhost:8085)' -Force | Out-Null
+
+$agentPath = Join-Path $installDir 'lampotila-agentti.ps1'
+$agentAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
+  -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$agentPath`""
+Register-ScheduledTask -TaskName $taskAgent -Action $agentAction -Trigger $trigger -Principal $principal -Settings $settings `
+  -Description 'Testipenkki: lähettää lämpötilat puhelimeen' -Force | Out-Null
+
+# LHM:n oma "Run On Windows Startup" kysyisi oikeuksia kirjautuessa -> pois päältä
+Get-ScheduledTask -ErrorAction SilentlyContinue |
+  Where-Object { ($_.TaskName -like '*LibreHardwareMonitor*' -or $_.TaskPath -like '*LibreHardwareMonitor*') -and $_.TaskName -ne $taskLhm } |
+  ForEach-Object { Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath | Out-Null; Write-Host "Poistettu käytöstä: $($_.TaskPath)$($_.TaskName)" }
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'LibreHardwareMonitor' -ErrorAction SilentlyContinue
+
+# --- Käynnistys ja testi ---
 Write-Host ''
-Write-Host 'Testataan yhteyttä…'
-& powershell -NoProfile -ExecutionPolicy Bypass -File $agent -Kerran
-if ($LASTEXITCODE -ne 0) {
-  Write-Host ''
-  Write-Host 'Testi epäonnistui. Tarkista:' -ForegroundColor Yellow
-  Write-Host ' 1. LibreHardwareMonitor on käynnissä JÄRJESTELMÄNVALVOJANA'
-  Write-Host ' 2. Options > Remote Web Server > Run (portti 8085)'
-  Write-Host ' 3. Laiteavain on oikein'
-  Write-Host 'Lisätiedot: agentti.log. Aja asennus uudelleen, kun kunnossa.'
+Write-Host 'Käynnistetään LibreHardwareMonitor taustalle...'
+Get-Process LibreHardwareMonitor -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Seconds 2
+Start-ScheduledTask -TaskName $taskLhm
+$ok = $false
+for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+  Start-Sleep -Seconds 1
+  try { Invoke-RestMethod 'http://localhost:8085/data.json' -TimeoutSec 2 | Out-Null; $ok = $true } catch {}
+}
+if (-not $ok) {
+  Write-Host 'LibreHardwareMonitorin web-palvelin ei vastaa.' -ForegroundColor Red
+  Write-Host 'Avaa LibreHardwareMonitor kerran itse, valitse Options > Remote Web Server > Run, sulje se ja aja asennus uudelleen.'
   exit 1
 }
 
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-  -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$agent`""
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-  -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings `
-  -Description 'Lähettää tietokoneen lämpötilat Testipenkkiin' -Force | Out-Null
-Start-ScheduledTask -TaskName $taskName
+Write-Host 'Testataan yhteyttä Testipenkkiin...'
+& powershell -NoProfile -ExecutionPolicy Bypass -File $agentPath -Kerran
+if ($LASTEXITCODE -ne 0) { Write-Host "Testi epäonnistui – katso $installDir\agentti.log" -ForegroundColor Red; exit 1 }
+Start-ScheduledTask -TaskName $taskAgent
+
+# --- Lepotila ---
+Write-Host ''
+$sleep = Read-Host 'Estetäänkö koneen siirtyminen lepotilaan verkkovirralla (muuten seuranta katkeaa)? [K/e]'
+if ($sleep -notmatch '^[eEnN]') {
+  powercfg /change standby-timeout-ac 0
+  powercfg /change hibernate-timeout-ac 0
+  Write-Host 'Lepotila pois päältä verkkovirralla (näyttö voi silti sammua).'
+}
 
 Write-Host ''
-Write-Host "Valmis! Agentti käynnistyy automaattisesti kirjautuessasi ja on nyt käynnissä." -ForegroundColor Green
+Write-Host 'Valmis! Seuranta käynnistyy jatkossa Windowsin mukana ilman hyväksyntöjä tai kirjautumista.' -ForegroundColor Green
 Write-Host 'Avaa puhelimessa Testipenkki > Lämpötilat.'
