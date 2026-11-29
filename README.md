@@ -37,6 +37,42 @@ sisään omilla tunnuksillasi.
 ### 3. Puhelimeen
 Avaa osoite Chromessa → valikko → **Lisää aloitusnäyttöön / Asenna sovellus**. Sovellus aukeaa jatkossa omana ikkunanaan.
 
+## Sovellus: 🌡 Lämpötilat
+
+Näyttää tietokoneen lämpötilat, kuormat, tuulettimet ja tehot puhelimessa reaaliajassa (päivitys 5 s välein)
+sekä historian 15 min – 24 h ajalta (data säilyy 3 vrk). Löytyy Testipenkin etusivulta kohdasta **Sovellukset**,
+tai suoraan `…/apps/lampotilat/`.
+
+```
+Windows-kone                          Supabase                     Puhelin
+LibreHardwareMonitor ─► agentti ─► tb_ingest (laiteavain) ─► readings ─► Lämpötilat-sovellus
+ (localhost:8085)     (PowerShell)                          (RLS: vain sinä)
+```
+
+**Asennus tietokoneelle (kerran):**
+1. Lataa [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases) ja pura se.
+2. Käynnistä `LibreHardwareMonitor.exe` **järjestelmänvalvojana** ja valitse *Options*-valikosta:
+   **Remote Web Server → Run**, **Run On Windows Startup** ja **Start Minimized**.
+3. Puhelimessa: Testipenkki → Lämpötilat → **+ Lisää tietokone** ja kopioi laiteavain.
+4. Tietokoneella PowerShell repon kansiossa `agent\windows`:
+   ```
+   powershell -ExecutionPolicy Bypass -File .\asenna.ps1
+   ```
+   Liitä laiteavain. Skripti testaa yhteyden ja asettaa agentin käynnistymään automaattisesti kirjautuessa.
+
+Poisto: `powershell -ExecutionPolicy Bypass -File .\asenna.ps1 -Poista`. Virheloki: `agent\windows\agentti.log`.
+Laiteavain tallentuu vain tietokoneelle (`agentti-asetukset.json`, ei repoon), tietokantaan tallentuu vain sen tiiviste.
+Laitteen poisto sovelluksesta mitätöi avaimen heti.
+
+Raja-arvot (°C, varoitus / kriittinen): CPU 80/95, GPU 80/90, levyt 55/70 – muutettavissa `apps/lampotilat/lampotilat.js` (`LIMITS`).
+
+## Uuden sovelluksen lisääminen
+
+1. Tee kansio `apps/<nimi>/` (index.html + js). Kirjautuminen toimii automaattisesti, kun käytät
+   `../../config.js` ja `../../vendor/supabase.mjs` (sama istunto kuin Testipenkissä).
+2. Lisää sovellus `APPS`-listaan tiedostossa `app.js`.
+3. Tarvittavat taulut: `supabase/`-kansioon uusi SQL-tiedosto, RLS aina päälle.
+
 ## Tietoturva
 
 - Sovelluksen kuori (HTML/JS) on julkinen, mutta kaikki data (projektit, tiedostot) on suojattu RLS-säännöillä:
@@ -60,6 +96,9 @@ index.html, styles.css, app.js   käyttöliittymä
 sw.js                            offline-kuori + omien tiedostojen tarjoilu (/sandbox/…)
 config.js                        Supabase-asetukset
 vendor/                          supabase-js 2.119.2, JSZip 3.10.1 (paikallisesti, ei CDN-riippuvuutta)
+apps/lampotilat/                 lämpötilasovellus
+agent/windows/                   lämpötila-agentti + asennus (Windows)
 supabase/schema.sql              tietokanta, RLS ja tallennustila
+supabase/lampotilat.sql          lämpötilasovelluksen taulut ja funktiot
 .github/workflows/pages.yml      automaattinen julkaisu
 ```

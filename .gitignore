@@ -1,0 +1,3 @@
+agent/windows/agentti-asetukset.json
+agent/windows/*.log
+agent/windows/*.log.old

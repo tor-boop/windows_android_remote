@@ -328,4 +328,22 @@ $("#quick-form").addEventListener("submit", (e) => {
   openViewer({ url: $("#quick-url").value.trim(), external: true, name: "Pikatesti" });
 });
 
+// Sisäänrakennetut sovellukset (apps/<nimi>/). Lisää uusi sovellus tähän listaan.
+const APPS = [
+  { name: "🌡 Lämpötilat", desc: "Tietokoneen lämpötilat, kuormat ja tuulettimet", path: "apps/lampotilat/" },
+];
+$("#app-list").replaceChildren(...APPS.map((a) => {
+  const li = document.createElement("li");
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const b = document.createElement("b"); b.textContent = a.name;
+  const s = document.createElement("span"); s.textContent = a.desc;
+  meta.append(b, s);
+  const url = new URL(a.path, BASE).href;
+  li.append(meta,
+    btn("Avaa", "primary", () => { location.href = url; }),
+    btn("Testaa", "ghost", () => openViewer({ url, external: false, name: a.name })));
+  return li;
+}));
+
 boot();
